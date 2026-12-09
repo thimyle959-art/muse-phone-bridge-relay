@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: muse-phone-bridge-relay
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: MPB_AUTH_KEY
+        sync: false
+      - key: NODE_VERSION
+        value: "20"

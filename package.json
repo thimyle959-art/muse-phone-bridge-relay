@@ -1,0 +1,1 @@
+{"description":"Muse Phone Bridge v3 relay (ciphertext only)","engines":{"node":">=18"},"main":"server.js","name":"muse-phone-bridge-relay","private":true,"scripts":{"start":"node server.js"},"version":"3.4.0"}

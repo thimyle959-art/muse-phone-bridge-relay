@@ -74,6 +74,12 @@ function deliver(env) {
 }
 function flushQueue() {
   while (queue.length && deviceWs && deviceWs.alive) deviceWs.sendText(JSON.stringify({ envelope: queue.shift() }));
+  // Resend commands delivered into a freeze black-hole (sent on the old
+  // socket, never acked). Device dedupes by envelope id and replays the
+  // cached outcome, so this cannot double-execute a tap.
+  for (const entry of pending.values()) {
+    if (entry.env && deviceWs && deviceWs.alive) deviceWs.sendText(JSON.stringify({ envelope: entry.env }));
+  }
 }
 function handleResult(env) {
   device.lastSeen = Date.now();
@@ -177,7 +183,7 @@ const server = http.createServer(async (req, res) => {
             queue = queue.filter(c => c.id !== env.id);
             resolve(null);
           }, timeoutMs);
-          pending.set(env.id, { resolve, timer, createdAt: Date.now() });
+          pending.set(env.id, { resolve, timer, createdAt: Date.now(), env });
           deliver(env);
         });
         if (!resultEnv) return sendJson(res, 504, { ok: false, error: 'timeout waiting for device' });
@@ -233,7 +239,7 @@ server.on('upgrade', (req, socket) => {
 
 setInterval(() => {
   if (!deviceWs) return;
-  if (Date.now() - deviceWs.lastPong > 90000) {
+  if (Date.now() - deviceWs.lastPong > 40000) {
     log('device ws heartbeat timeout, dropping');
     const c = deviceWs; deviceWs = null; c.destroy();
     return;

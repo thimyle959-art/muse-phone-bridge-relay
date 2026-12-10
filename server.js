@@ -213,7 +213,7 @@ server.on('upgrade', (req, socket) => {
   if (deviceWs) { try { deviceWs.destroy(); } catch {} }
   const conn = new WsConnection(socket, {
     onMessage: text => {
-      device.lastSeen = Date.now();
+      device.lastSeen = Date.now(); conn.lastPong = Date.now();
       let msg; try { msg = JSON.parse(text); } catch { return; }
       const env = msg.envelope;
       if (!env) return;

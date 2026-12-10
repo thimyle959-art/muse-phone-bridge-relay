@@ -233,7 +233,7 @@ server.on('upgrade', (req, socket) => {
 
 setInterval(() => {
   if (!deviceWs) return;
-  if (Date.now() - deviceWs.lastPong > 25000) {
+  if (Date.now() - deviceWs.lastPong > 90000) {
     log('device ws heartbeat timeout, dropping');
     const c = deviceWs; deviceWs = null; c.destroy();
     return;

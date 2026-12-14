@@ -35,6 +35,10 @@ let pending = new Map();
 let progressBuf = new Map();
 let pollWaiter = null;
 let commandsTotal = 0, resultsTotal = 0;
+// v5.4 device->operator notification events: sealed envelopes only,
+// ring-buffered for operator pull (GET /v3/operator/events?since=seq),
+// de-duped by envelope id, acked so the phone can drop its queue.
+let eventBuf = []; let eventSeq = 0; let lastEventAt = 0;
 const seenNonces = new Map();
 setInterval(() => {
   const cutoff = Date.now() - 300000;
@@ -98,6 +102,16 @@ function handleResult(env) {
   entry.resolve(env);
   return { matched: true };
 }
+function handleEvent(env) {
+  device.lastSeen = Date.now();
+  const dup = eventBuf.find(e => e.envelope.id === env.id);
+  if (dup) return dup.seq;
+  const seq = ++eventSeq; lastEventAt = Date.now();
+  eventBuf.push({ seq, at: lastEventAt, envelope: env });
+  while (eventBuf.length > 100) eventBuf.shift();
+  log(`event sealed seq=${seq} id-prefix=${env.id.slice(0, 8)} buffered=${eventBuf.length}`);
+  return seq;
+}
 function handleHello() { device.lastSeen = Date.now(); log('device hello (sealed)'); }
 
 const server = http.createServer(async (req, res) => {
@@ -142,6 +156,10 @@ const server = http.createServer(async (req, res) => {
         if (!validEnvelope(body.envelope, 'res')) return sendJson(res, 400, { ok: false, error: 'bad envelope' });
         return sendJson(res, 200, { ok: true, ...handleResult(body.envelope) });
       }
+      if (req.method === 'POST' && p === '/v3/device/event') {
+        if (!validEnvelope(body.envelope, 'event')) return sendJson(res, 400, { ok: false, error: 'bad envelope' });
+        return sendJson(res, 200, { ok: true, seq: handleEvent(body.envelope) });
+      }
     }
     if (role === 'operator') {
       if (req.method === 'GET' && p === '/v3/operator/status') {
@@ -152,8 +170,14 @@ const server = http.createServer(async (req, res) => {
           deviceLastSeenAgoSec: device.lastSeen ? Math.floor((Date.now() - device.lastSeen) / 1000) : null,
           wsConnectedAgoSec: device.wsConnectedAt ? Math.floor((Date.now() - device.wsConnectedAt) / 1000) : null,
           reconnects: device.reconnects, queued: queue.length, pending: pending.size,
-          commandsTotal, resultsTotal,
+          commandsTotal, resultsTotal, eventsBuffered: eventBuf.length, eventSeq,
+          lastEventAgoSec: lastEventAt ? Math.floor((Date.now() - lastEventAt) / 1000) : null,
         });
+      }
+      if (req.method === 'GET' && p === '/v3/operator/events') {
+        const since = Number(url.searchParams.get('since') || 0);
+        return sendJson(res, 200, { ok: true, lastSeq: eventSeq,
+          events: eventBuf.filter(e => e.seq > since) });
       }
       if (req.method === 'GET' && p === '/v3/operator/progress') {
         const id = url.searchParams.get('id') || '';
@@ -225,6 +249,10 @@ server.on('upgrade', (req, socket) => {
       if (!env) return;
       if (env.dir === 'hello' && validEnvelope(env, 'hello')) handleHello();
       else if (env.dir === 'res' && validEnvelope(env, 'res')) handleResult(env);
+      else if (env.dir === 'event' && validEnvelope(env, 'event')) {
+        const seq = handleEvent(env);
+        try { conn.sendText(JSON.stringify({ eventAck: env.id, seq })); } catch {}
+      }
     },
     onPong: () => { device.lastSeen = Date.now(); },
     onClose: reason => { if (deviceWs === conn) { deviceWs = null; log('device ws closed reason=' + (reason || 'unknown')); } },
